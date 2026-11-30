@@ -8,8 +8,8 @@ The web app for the 3D Packing platform: projects, 3D model files, packing jobs 
 | --- | --- |
 | `/` | Projects you are a member of: search, filters, sort, new project, row actions |
 | `/projects/:id/files` | Upload (drag and drop, one file at a time), sample models, file table, 3D preview drawer (`?file=<id>`) |
-| `/projects/:id/jobs` | Packing jobs with status filters; refreshes every 5 s while a job is queued or running |
-| `/projects/:id/jobs/new` | New job, prefilled from the backend draft (`?from=<jobId>` for Run again); engine options are rendered from the input schema |
+| `/projects/:id/jobs` | Packing jobs with status filters; refreshes every 5 s while a job is queued or running, and a queued job shows its place in line |
+| `/projects/:id/jobs/new` | New job, prefilled from the backend draft (`?from=<jobId>` for Run again); engine options are rendered from the input schema; the caller's limits from `/packing/quota` cap the time limit and block Start while too many jobs are waiting or running |
 | `/projects/:id/jobs/:jobId` | Live status, 3D result (glTF previews or the full OBJ), one container at a time or side by side, per-container downloads |
 | `/projects/:id/members` | Members and permissions, add people through user search |
 | `/projects/:id/settings` | Rename, archive or re-activate, delete (Owners only) |

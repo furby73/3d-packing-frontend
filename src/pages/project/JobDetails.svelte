@@ -15,6 +15,8 @@
     midHash,
     modelColor,
     plural,
+    queueAhead,
+    queuePlace,
     size as bytes,
     when
   } from '../../lib/format.js';
@@ -203,7 +205,8 @@
       : '';
     if (job.status === 'SUCCEEDED') return `Ran ${duration(run)}${ofLimit}${engine}${finished}`;
     if (job.status === 'RUNNING') return `Running for ${duration(run)}${ofLimit}${engine}`;
-    if (job.status === 'QUEUED') return `Waiting for the engine for ${duration(queued)}${runtimeLimit ? ` · time limit ${duration(runtimeLimit)}` : ''}`;
+    if (job.status === 'QUEUED')
+      return `Waiting for the engine for ${duration(queued)}${queuePlace(job) ? ` · ${queuePlace(job)}` : ''}${runtimeLimit ? ` · time limit ${duration(runtimeLimit)}` : ''}`;
     if (job.status === 'FAILED') return `Failed${run != null ? ` after ${duration(run)}` : ''}${engine}${finished}`;
     return `Cancelled${finished}`;
   });
@@ -272,7 +275,14 @@
       <div class="pk-row live__row">
         <span class="pk-spinner"></span>
         {#if job.status === 'QUEUED'}
-          <span><b>Waiting for the engine.</b> Queued for {duration(queued)}. The time limit starts when it begins packing.</span>
+          {#if queuePlace(job)}
+            <span>
+              <b>Waiting for the engine — {queuePlace(job)}.</b>
+              {queueAhead(job)} Queued for {duration(queued)}. The time limit starts when it begins packing.
+            </span>
+          {:else}
+            <span><b>Waiting for the engine.</b> Queued for {duration(queued)}. The time limit starts when it begins packing.</span>
+          {/if}
         {:else}
           <span><b>Packing.</b> {duration(run)} of {runtimeLimit ? duration(runtimeLimit) : 'its limit'} used — the engine keeps the best layout it finds.</span>
         {/if}

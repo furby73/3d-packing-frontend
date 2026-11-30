@@ -8,7 +8,7 @@
   import SortControl from '../../components/SortControl.svelte';
   import { api } from '../../lib/api.js';
   import { save } from '../../lib/files.js';
-  import { dayAfter, duration, elapsed, jobLabel, plural, sameDay, size as bytes, startOfDay, when } from '../../lib/format.js';
+  import { dayAfter, duration, elapsed, jobLabel, plural, queuePlace, sameDay, size as bytes, startOfDay, when } from '../../lib/format.js';
   import { failed, toast } from '../../lib/toast.svelte.js';
   import { useProject } from './context.svelte.js';
 
@@ -225,7 +225,7 @@
                     {:else if job.status === 'RUNNING'}
                       <span class="muted nowrap">Packing… {duration(run)} elapsed</span>
                     {:else if job.status === 'QUEUED'}
-                      <span class="muted">Waiting for the engine</span>
+                      <span class="muted">Waiting for the engine{#if queuePlace(job)}&nbsp;· <span class="nowrap">{queuePlace(job)}</span>{/if}</span>
                     {:else if job.status === 'FAILED'}
                       <span class="danger" title={job.failureReason}>{job.failureReason ?? 'Failed'}</span>
                     {:else}

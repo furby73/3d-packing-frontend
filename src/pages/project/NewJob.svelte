@@ -4,7 +4,7 @@
   import Stepper from '../../components/Stepper.svelte';
   import { api } from '../../lib/api.js';
   import { packingOf } from '../../lib/files.js';
-  import { duration, formatLabel, jobLabel, limit as limitLabel, modelColor, plural, size as bytes } from '../../lib/format.js';
+  import { duration, formatLabel, jobLabel, limit as limitLabel, modelColor, plural, queuePlace, size as bytes, time } from '../../lib/format.js';
   import { navigate, queryParam } from '../../lib/router.svelte.js';
   import {
     defaultsOf,
@@ -26,6 +26,7 @@
   let phase = $state('loading');
   let loadError = $state('');
   let limits = $state(null);
+  let quota = $state(null);
   let fields = $state([]);
   let files = $state([]);
   let hiddenFiles = $state({ reupload: [], unsupported: [] });
@@ -50,13 +51,18 @@
   );
   const parameterProblems = $derived(problemsOf(fields, parameters));
   const runtimeNumber = $derived(Number(runtime));
+  const runtimeMax = $derived(limits ? Math.min(limits.maxRuntime, quota?.maxRuntimeSeconds ?? limits.maxRuntime) : 0);
+  const runtimeCapped = $derived(!!limits && runtimeMax < limits.maxRuntime);
   const runtimeProblem = $derived(
     !limits
       ? ''
-      : !Number.isInteger(runtimeNumber) || runtimeNumber < limits.minRuntime || runtimeNumber > limits.maxRuntime
-        ? `Must be ${limits.minRuntime}–${limits.maxRuntime} seconds`
+      : !Number.isInteger(runtimeNumber) || runtimeNumber < limits.minRuntime || runtimeNumber > runtimeMax
+        ? `Must be ${limits.minRuntime}–${runtimeMax} seconds`
         : ''
   );
+  const limited = $derived(quota?.maxActiveJobs != null);
+  const blocked = $derived(quota?.canSubmit === false);
+  const blockedByActive = $derived(blocked && limited && quota.activeJobs >= quota.maxActiveJobs);
   const problems = $derived.by(() => {
     if (!limits) return [];
     const out = [];
@@ -76,6 +82,16 @@
 
   onMount(load);
 
+  $effect(() => {
+    if (!blocked) return;
+    const poll = setInterval(() => !document.hidden && loadQuota(), 10_000);
+    return () => clearInterval(poll);
+  });
+
+  async function loadQuota() {
+    quota = await api.quota().catch(() => quota);
+  }
+
   async function load() {
     phase = 'loading';
     loadError = '';
@@ -84,7 +100,7 @@
       const schema = await loadSchema();
       limits = limitsOf(schema);
       fields = fieldsOf(schema);
-      const [loadedDraft, loadedFiles] = await Promise.all([
+      const [loadedDraft, loadedFiles, loadedQuota] = await Promise.all([
         api.draft(ctx.id, from || undefined).catch((error) => {
           if (from && (error.status === 404 || error.status === 422 || error.status === 409)) {
             toast.warning(error.status === 404 ? 'That job no longer exists — starting from your last job' : error.message);
@@ -92,8 +108,10 @@
           }
           throw error;
         }),
-        allFiles()
+        allFiles(),
+        api.quota().catch(() => null)
       ]);
+      quota = loadedQuota;
       const state = (file) => packingOf(file, limits.acceptedFormats);
       files = loadedFiles.filter((file) => state(file) === 'packable');
       hiddenFiles = {
@@ -149,7 +167,10 @@
   }
 
   function startFromDefaults() {
-    applyDraft({ source: 'DEFAULTS', input: { maxRuntimeSeconds: limits.defaultRuntime, parameters: defaultsOf(fields), items: [] } });
+    applyDraft({
+      source: 'DEFAULTS',
+      input: { maxRuntimeSeconds: Math.min(limits.defaultRuntime, runtimeMax), parameters: defaultsOf(fields), items: [] }
+    });
     serverErrors = [];
     submitError = '';
   }
@@ -201,7 +222,7 @@
 
   async function submit() {
     touched = true;
-    if (problems.length || submitting) return;
+    if (problems.length || submitting || blocked) return;
     submitting = true;
     submitError = '';
     serverErrors = [];
@@ -211,13 +232,18 @@
     try {
       const job = await api.createJob(ctx.id, body);
       refreshCounts();
-      toast.success(`Job ${jobLabel(job.id)} submitted — it is queued`, { label: 'View job', href: `/projects/${ctx.id}/jobs/${job.id}` });
+      toast.success(`Job ${jobLabel(job.id)} submitted — ${queuePlace(job) || 'it is queued'}`, {
+        label: 'View job',
+        href: `/projects/${ctx.id}/jobs/${job.id}`
+      });
       navigate(`/projects/${ctx.id}/jobs`);
     } catch (error) {
       if (error.status === 409 && /schema/i.test(error.message)) schemaChanged = true;
       else {
         submitError = error.status === 400 || error.status === 422 ? (error.problem?.detail ?? 'The job was not accepted') : error.message;
         serverErrors = Object.entries(error.fieldErrors ?? {}).map(([pointer, message]) => describeError(pointer, message, items));
+        if (error.status === 429) loadQuota().then(() => blocked && (submitError = ''));
+        else if (error.fieldErrors?.['/maxRuntimeSeconds']) loadQuota();
       }
     } finally {
       submitting = false;
@@ -292,6 +318,24 @@
         {/if}
       </div>
       <button type="button" class="pk-btn pk-btn--ghost link-button" onclick={startFromDefaults}>Start from defaults</button>
+    </div>
+  {/if}
+
+  {#if blocked}
+    <div class="pk-banner" role="status">
+      <Icon name="info" />
+      <span class="pk-banner__text">
+        {#if blockedByActive}
+          <b>You have {plural(quota.activeJobs, 'job')} waiting or running</b>, the most you can have at once. Start this one when one of them
+          finishes, or cancel one.
+        {:else if quota.retryAt}
+          <b>You started {plural(quota.jobsInLastHour, 'job')} in the last hour</b>, the most allowed. You can start another at {time(quota.retryAt)}.
+        {:else}
+          <b>You can’t start another job right now.</b>
+        {/if}
+        This form keeps your choices and checks again every 10 seconds.
+      </span>
+      {#if blockedByActive}<a href="/projects/{ctx.id}/jobs" class="pk-btn">See jobs</a>{/if}
     </div>
   {/if}
 
@@ -418,7 +462,7 @@
           </div>
           {#if touched && runtimeProblem}<span class="pk-error"><Icon name="alert" size={14} />{runtimeProblem}</span>{/if}
           <span class="pk-hint">
-            {limits.runtimeDescription || 'How long the solver searches'} · {limits.minRuntime}–{limits.maxRuntime} s{#if !runtimeProblem && runtimeNumber >= 60}&nbsp;· {runtimeNumber} s is {duration(runtimeNumber)}{/if}
+            {limits.runtimeDescription || 'How long the solver searches'} · {limits.minRuntime}–{runtimeMax} s{#if runtimeCapped}&nbsp;(up to {duration(runtimeMax)} on your account){/if}{#if !runtimeProblem && runtimeNumber >= 60}&nbsp;· {runtimeNumber} s is {duration(runtimeNumber)}{/if}
           </span>
         </div>
         <div class="engine">
@@ -451,6 +495,12 @@
         {/each}
       </dl>
       <p class="pk-muted small">The job starts as Queued. The engine uses as few containers as it can; you get an email when it succeeds or fails.</p>
+      {#if limited}
+        <p class="pk-muted small">
+          Your limits: {quota.activeJobs} of {quota.maxActiveJobs} jobs waiting or running · {quota.jobsInLastHour} of {quota.maxJobsPerHour} started in
+          the last hour · time limit up to {duration(quota.maxRuntimeSeconds)}.
+        </p>
+      {/if}
       {#if touched && problems.length}
         <ul class="problems">
           {#each problems as problem (problem)}<li class="pk-error"><Icon name="alert" size={14} />{problem}</li>{/each}
@@ -468,7 +518,12 @@
         </div>
       {/if}
       <div class="summary__actions">
-        <button type="button" class="pk-btn pk-btn--cta grow" disabled={submitting || (touched && problems.length > 0) || schemaChanged} onclick={submit}>
+        <button
+          type="button"
+          class="pk-btn pk-btn--cta grow"
+          disabled={submitting || (touched && problems.length > 0) || schemaChanged || blocked}
+          onclick={submit}
+        >
           {#if submitting}<span class="pk-spinner"></span>{:else}<Icon name="play" />{/if}Start job
         </button>
         <a href="/projects/{ctx.id}/jobs" class="pk-btn pk-btn--ghost">Cancel</a>

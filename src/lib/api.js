@@ -175,6 +175,7 @@ export const api = {
   addSample: (projectId, sampleId) => json(`${project(projectId)}/files/samples`, { method: 'POST', json: { sampleId } }),
 
   inputSchema: () => json('/packing/input-schema'),
+  quota: () => json('/packing/quota'),
   jobs: (projectId, params) => json(`${project(projectId)}/packing-jobs`, { params }),
   job: (projectId, jobId) => json(job(projectId, jobId)),
   draft: (projectId, from) => json(`${project(projectId)}/packing-jobs/draft`, { params: { from } }),

@@ -98,6 +98,24 @@ export const dims = (x, y, z) => `${number(x)} × ${number(y)} × ${number(z)}`;
 
 export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
+export function ordinal(n) {
+  const suffixes = ['th', 'st', 'nd', 'rd'];
+  const rest = n % 100;
+  return `${n}${suffixes[(rest - 20) % 10] ?? suffixes[rest] ?? suffixes[0]}`;
+}
+
+export function queuePlace(job) {
+  if (job?.queuePosition == null) return '';
+  return job.queuePosition === 1 ? 'next in line' : `${ordinal(job.queuePosition)} in line`;
+}
+
+export function queueAhead(job) {
+  if (job?.queuePosition == null) return '';
+  const waiting = job.queuePosition - 1;
+  const running = job.jobsRunning ?? 0;
+  return `${waiting ? `${plural(waiting, 'job')} waiting ahead of it` : 'No jobs waiting ahead of it'}, ${running} running.`;
+}
+
 export function nameOf(person) {
   if (!person) return '';
   return person.displayName?.trim() || person.username || '';
