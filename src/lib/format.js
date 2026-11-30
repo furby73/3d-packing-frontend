@@ -148,7 +148,7 @@ const palette = ['#62aef0', '#dd5b00', '#d6b6f6', '#2a9d99', '#ff64c8', '#1aae39
 export function modelColor(index) {
   if (index < palette.length) return palette[index];
   const hue = Math.round(((index * 0.618034) % 1) * 360);
-  return `hsl(${hue} 60% 58%)`;
+  return `hsl(${hue}, 60%, 58%)`;
 }
 
 export const permissions = [
