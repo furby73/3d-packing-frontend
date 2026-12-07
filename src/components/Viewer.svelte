@@ -69,6 +69,7 @@
   let parts = [];
   let generation = 0;
   let framedSubject;
+  let fitting = 'all';
 
   function css(name, fallback) {
     const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -99,6 +100,7 @@
     controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
     controls.dampingFactor = 0.12;
+    controls.zoomToCursor = true;
 
     const resize = () => {
       const { clientWidth, clientHeight } = canvas;
@@ -159,7 +161,7 @@
   $effect(() => {
     const target = focus;
     if (!ready || !model) return;
-    frame(target);
+    frame(target, 'auto');
   });
 
   $effect(() => {
@@ -318,7 +320,7 @@
     rebuildHelpers();
     if (!keepCamera) {
       view = '3d';
-      frame(focus);
+      frame(focus, 'auto');
       framedSubject = key;
     }
     onstats({ objects, size: { x: size.x, y: size.y, z: size.z }, counts: Object.fromEntries(counts), perContainer, byContainer });
@@ -327,19 +329,15 @@
   function applyVisibility(hiddenSet, target) {
     for (const part of parts) {
       const itemHidden = hiddenSet.has(part.item);
+      part.shown = part.containerIndex.map((index) => !itemHidden && (target == null || index === target));
       if (part.mesh.isInstancedMesh) {
-        let any = false;
-        part.originals.forEach((matrix, index) => {
-          const show = !itemHidden && (target == null || part.containerIndex[index] === target);
-          part.mesh.setMatrixAt(index, show ? matrix : hidden4);
-          any ||= show;
-        });
+        part.originals.forEach((matrix, index) => part.mesh.setMatrixAt(index, part.shown[index] ? matrix : hidden4));
         part.mesh.instanceMatrix.needsUpdate = true;
         part.mesh.computeBoundingSphere();
         part.mesh.computeBoundingBox();
-        part.mesh.visible = any;
+        part.mesh.visible = part.shown.includes(true);
       } else {
-        part.mesh.visible = !itemHidden && (target == null || part.containerIndex[0] === target);
+        part.mesh.visible = part.shown[0];
       }
     }
   }
@@ -399,15 +397,37 @@
     return box;
   }
 
-  function frame(target = focus) {
-    const box = targetBox(target);
-    if (box.isEmpty()) return;
+  function shownBox() {
+    world.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    const piece = new THREE.Box3();
+    const matrix = new THREE.Matrix4();
+    for (const part of parts) {
+      const local = part.mesh.geometry.boundingBox;
+      part.shown?.forEach((show, index) => {
+        if (!show) return;
+        if (part.mesh.isInstancedMesh) matrix.multiplyMatrices(part.mesh.matrixWorld, part.originals[index]);
+        else matrix.copy(part.mesh.matrixWorld);
+        box.union(piece.copy(local).applyMatrix4(matrix));
+      });
+    }
+    return box;
+  }
+
+  function frame(target = focus, mode = fitting) {
+    const whole = targetBox(target);
+    if (whole.isEmpty()) return;
+    const models = containers ? shownBox() : new THREE.Box3();
+    const span = (box) => box.getSize(new THREE.Vector3()).length();
+    if (mode === 'auto') mode = !models.isEmpty() && span(models) < span(whole) * 0.5 ? 'models' : 'all';
+    fitting = mode;
+    const box = mode === 'models' && !models.isEmpty() ? models : whole;
     const center = box.getCenter(new THREE.Vector3());
-    const radius = box.getSize(new THREE.Vector3()).length() / 2 || 1;
+    const radius = span(box) / 2 || 1;
     const fov = THREE.MathUtils.degToRad(camera.fov);
     const distance = (radius / Math.sin(fov / 2)) * (camera.aspect < 1 ? 1.25 / camera.aspect : 1.05);
     camera.near = radius / 200;
-    camera.far = radius * 200;
+    camera.far = Math.max(radius, span(whole) / 2) * 200;
     camera.position.copy(center).add(views[view].clone().normalize().multiplyScalar(distance));
     camera.updateProjectionMatrix();
     controls.target.copy(center);
@@ -442,11 +462,22 @@
           <Icon name="box" />
         </button>
       {/if}
-      <button type="button" class="pk-btn pk-btn--icon" aria-label="Fit to view" title="Fit to view" onclick={() => frame()}>
+      {#if containers}
+        <button type="button" class="pk-btn pk-btn--icon" aria-label="Zoom to models" title="Zoom to models" onclick={() => frame(focus, 'models')}>
+          <Icon name="zoom-in" />
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="pk-btn pk-btn--icon"
+        aria-label={containers ? 'Fit container' : 'Fit to view'}
+        title={containers ? 'Fit container' : 'Fit to view'}
+        onclick={() => frame(focus, 'all')}
+      >
         <Icon name="fit" />
       </button>
     </div>
-    <span class="pk-viewer__chip pk-viewer__chip--bl hint">Drag to rotate · scroll to zoom</span>
+    <span class="pk-viewer__chip pk-viewer__chip--bl hint">Drag to rotate · right-drag to pan · scroll to zoom</span>
     {#if chip}<span class="pk-viewer__chip pk-viewer__chip--br">{@render chip()}</span>{/if}
   {/if}
   {#if loading || error || (!source && message)}
